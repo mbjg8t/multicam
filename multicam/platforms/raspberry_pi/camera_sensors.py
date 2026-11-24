@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from multicam.core.provisioning import CameraSensorOption
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from multicam.core.provisioning import CameraSensorOption
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +28,8 @@ class RaspberryPiSensorDefinition:
         return parameters
 
     def as_option(self) -> CameraSensorOption:
+        from multicam.core.provisioning import CameraSensorOption
+
         return CameraSensorOption(
             id=self.id,
             name=self.name,

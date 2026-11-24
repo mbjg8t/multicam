@@ -9,6 +9,8 @@ let hardwarePortSelections = null;
 let plannedHardwareChanges = null;
 let hardwarePortStructureKey = null;
 let hardwarePlanSequence = 0;
+let hardwareApplyInProgress = false;
+let hardwareSelectionPending = false;
 
 
 async function api(url, options = {}) {
@@ -24,7 +26,11 @@ async function api(url, options = {}) {
 
 
 async function powerOffPi() {
-    if (!window.confirm("Shut down the Pi now? Apply any desired overlay changes first.")) return;
+    if (hardwareApplyInProgress) return;
+    const prompt = hardwareSelectionPending
+        ? "Camera selections are still pending. Shut down with the saved boot overlays?"
+        : "Shut down the Pi now?";
+    if (!window.confirm(prompt)) return;
     const button = document.getElementById('poweroffButton');
     const status = document.getElementById('poweroffStatus');
     button.disabled = true;
@@ -123,6 +129,10 @@ async function planHardwareConfiguration() {
 function updateHardwarePort(portId, sensorId) {
     hardwarePortSelections ||= {};
     hardwarePortSelections[portId] = sensorId || null;
+    hardwareSelectionPending = true;
+    const result = document.getElementById('hardwareApplyResult');
+    result.className = 'camera-info';
+    result.textContent = 'Selection pending. Apply the overlays before rebooting.';
     plannedHardwareChanges = null;
     renderHardwareProposal();
     planHardwareConfiguration();
@@ -195,6 +205,7 @@ function renderHardwarePorts() {
         }
 
         select.value = hardwarePortSelections[port.id] || '';
+        select.disabled = hardwareApplyInProgress;
         select.addEventListener('change', () => {
             updateHardwarePort(port.id, select.value);
         });
@@ -219,7 +230,7 @@ function renderHardwareProposal() {
 
     proposed.className = 'camera-info';
     proposed.replaceChildren();
-    applyButton.disabled = changes.length === 0;
+    applyButton.disabled = hardwareApplyInProgress || changes.length === 0;
     applyButton.textContent = hardwareState?.apply_enabled
         ? 'Apply Selected Overlays'
         : 'Apply (Setup Required)';
@@ -260,7 +271,13 @@ async function applyHardwareConfiguration() {
         'hardwareApplyResult'
     );
 
+    if (hardwareApplyInProgress) return;
+    hardwareApplyInProgress = true;
+    hardwarePlanSequence++;
     button.disabled = true;
+    document.querySelectorAll('#hardwarePortSelector select').forEach(select => {
+        select.disabled = true;
+    });
     resultDiv.textContent = 'Applying configuration...';
 
     try {
@@ -283,7 +300,8 @@ async function applyHardwareConfiguration() {
             );
         }
 
-        let message = 'Configuration applied.';
+        hardwareSelectionPending = false;
+        let message = 'Boot configuration written and verified.';
 
         if (result.backup_path) {
             message += ` Backup: ${result.backup_path}.`;
@@ -293,24 +311,45 @@ async function applyHardwareConfiguration() {
             message += ' Reboot required.';
         }
 
-        resultDiv.className = 'camera-info stream-ok';
-        resultDiv.textContent = message;
-
-        hardwareState = await api('/api/hardware');
         hardwarePortSelections = null;
         plannedHardwareChanges = null;
         hardwarePortStructureKey = null;
-        renderHardware();
-
-        // renderHardware clears/rebuilds the hardware presentation,
-        // so restore the operation result afterward.
+        try {
+            await refreshHardware();
+        } catch {
+            message += ' Hardware status could not be refreshed.';
+        }
         resultDiv.className = 'camera-info stream-ok';
         resultDiv.textContent = message;
+
+        const report = result.config_report;
+        if (report) {
+            const saved = document.createElement('pre');
+            saved.textContent = [
+                report.path,
+                report.camera_auto_detect,
+                ...Object.entries(report.ports).map(([port, overlay]) =>
+                    `${port.toUpperCase()}  ${overlay ?? 'No camera overlay'}`
+                )
+            ].join('\n');
+            const details = document.createElement('details');
+            details.open = true;
+            const summary = document.createElement('summary');
+            summary.textContent = 'Changes to config.txt';
+            const diff = document.createElement('pre');
+            diff.textContent = report.diff.join('\n') || 'No configuration lines changed.';
+            details.append(summary, diff);
+            resultDiv.append(saved, details);
+        }
     } catch (error) {
         resultDiv.className = 'camera-info stream-error';
         resultDiv.textContent = error.message;
-
-        await refreshHardware();
+    } finally {
+        hardwareApplyInProgress = false;
+        document.querySelectorAll('#hardwarePortSelector select').forEach(select => {
+            select.disabled = false;
+        });
+        renderHardwareProposal();
     }
 }
 

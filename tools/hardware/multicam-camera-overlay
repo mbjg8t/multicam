@@ -1,0 +1,48 @@
+#!/usr/bin/python3 -Es
+"""Root-owned entry point installed with the camera catalog and boot writer."""
+
+import fcntl
+import json
+import os
+import sys
+from pathlib import Path
+
+from boot_config import overlay_line, write_config
+from camera_sensors import CAMERA_OVERLAY_NAMES, SENSOR_BY_ID
+
+
+def main():
+    if len(sys.argv) != 1 or os.geteuid() != 0:
+        raise ValueError("Run the installed camera overlay writer using sudo with no arguments.")
+    payload = sys.stdin.buffer.read(1025)
+    if len(payload) > 1024:
+        raise ValueError("Camera selection is too large.")
+    request = json.loads(payload)
+    if not isinstance(request, dict) or set(request) != {"ports", "overlays"}:
+        raise ValueError("Invalid overlay writer request.")
+    selections = request["ports"]
+    if not isinstance(selections, dict) or set(selections) != {"cam0", "cam1"}:
+        raise ValueError("A complete CAM0 and CAM1 selection is required.")
+    lines = []
+    for port in ("cam0", "cam1"):
+        choice = selections[port]
+        if choice is None:
+            continue
+        if not isinstance(choice, str) or choice not in SENSOR_BY_ID:
+            raise ValueError(f"Unsupported camera selection for {port.upper()}.")
+        sensor = SENSOR_BY_ID[choice]
+        lines.append(overlay_line(sensor.overlay, sensor.parameters_for_port(port)))
+    if request["overlays"] != lines:
+        raise ValueError("Overlay catalog mismatch. Reinstall the Multicam overlay writer.")
+    fd = os.open("/run/multicam-camera-overlay.lock", os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
+    with os.fdopen(fd, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        report = write_config(Path("/boot/firmware/config.txt"), lines, CAMERA_OVERLAY_NAMES)
+    print(json.dumps(report))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError) as exc:
+        sys.exit(str(exc))

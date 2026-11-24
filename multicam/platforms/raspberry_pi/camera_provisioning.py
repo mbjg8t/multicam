@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import shutil
+import subprocess
 from datetime import datetime
 
 from multicam.core.cameras import CameraInfo, CameraManager
@@ -17,12 +19,13 @@ from multicam.core.provisioning import (
     RuntimeCamera,
 )
 
+from .boot_config import overlay_line, write_config
 from .camera_overlays import is_camera_overlay
-from .camera_sensors import SENSOR_BY_ID, SENSOR_DEFINITIONS
+from .camera_sensors import CAMERA_OVERLAY_NAMES, SENSOR_BY_ID, SENSOR_DEFINITIONS
 
 
-MANAGED_BEGIN = "# BEGIN MULTICAM CAMERA CONFIGURATION"
-MANAGED_END = "# END MULTICAM CAMERA CONFIGURATION"
+BOOT_CONFIG = Path("/boot/firmware/config.txt")
+OVERLAY_WRITER = Path("/usr/local/libexec/multicam/multicam-camera-overlay")
 
 
 class RaspberryPiCameraProvisioner(CameraProvisioner):
@@ -109,11 +112,8 @@ class RaspberryPiCameraProvisioner(CameraProvisioner):
     ) -> list[ProvisioningChange]:
         del manager
 
-        unknown_ports = set(selections) - {"cam0", "cam1"}
-        if unknown_ports:
-            raise ValueError(
-                "Unknown camera port(s): " + ", ".join(sorted(unknown_ports))
-            )
+        if set(selections) != {"cam0", "cam1"}:
+            raise ValueError("A complete CAM0 and CAM1 selection is required.")
 
         changes: list[ProvisioningChange] = []
         for port_id in ("cam0", "cam1"):
@@ -361,103 +361,61 @@ class RaspberryPiCameraProvisioner(CameraProvisioner):
                     ],
                 )
 
+        lines = [
+            overlay_line(port_changes[port].overlay, port_changes[port].parameters)
+            for port in ("cam0", "cam1")
+            if port_changes[port].overlay
+        ]
         try:
-            original_text = self.config_path.read_text()
-        except Exception as exc:
-            return ProvisioningApplyResult(
-                success=False,
-                errors=[f"Unable to read {self.config_path}: {exc}"],
-            )
+            if self.config_path == BOOT_CONFIG:
+                payload = {
+                    "ports": {
+                        port: change.metadata["sensor_id"]
+                        for port, change in port_changes.items()
+                    },
+                    "overlays": lines,
+                }
+                result = subprocess.run(
+                    ["/usr/bin/sudo", "-n", "--", str(OVERLAY_WRITER)],
+                    input=json.dumps(payload), text=True, capture_output=True,
+                    timeout=15, check=True,
+                )
+                try:
+                    report = json.loads(result.stdout)
+                except ValueError as exc:
+                    raise ValueError(
+                        "The installed writer did not return a config report. "
+                        "Reinstall the camera overlay writer and apply again."
+                    ) from exc
+            else:
+                report = write_config(self.config_path, lines, CAMERA_OVERLAY_NAMES)
 
-        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-        backup_path = self.config_path.with_name(
-            f"{self.config_path.name}.multicam-{timestamp}.bak"
-        )
-        try:
-            shutil.copy2(self.config_path, backup_path)
-            updated = self._replace_managed_camera_configuration(
-                original_text,
-                [port_changes["cam0"], port_changes["cam1"]],
-            )
-            self.config_path.write_text(updated)
-            verified = self.config_path.read_text()
-        except Exception as exc:
+            saved_overlays = iter(report.pop("overlays"))
+            report["ports"] = {
+                port: next(saved_overlays) if port_changes[port].overlay else None
+                for port in ("cam0", "cam1")
+            }
+        except subprocess.CalledProcessError as exc:
             return ProvisioningApplyResult(
                 success=False,
-                backup_path=str(backup_path) if backup_path.exists() else None,
-                errors=[f"Unable to update {self.config_path}: {exc}"],
+                errors=[
+                    f"Camera overlay writer failed: {exc.stderr.strip()}. "
+                    "Check the Pi overlay writer installation and retry Apply."
+                ],
             )
-
-        expected_lines = {
-            self._overlay_line(change)
-            for change in changes
-            if change.overlay
-        }
-        if not expected_lines.issubset(set(verified.splitlines())):
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
             return ProvisioningApplyResult(
                 success=False,
-                applied_changes=changes,
-                backup_path=str(backup_path),
-                errors=["Managed camera configuration verification failed."],
+                errors=[f"Unable to update and verify {self.config_path}: {exc}"],
             )
 
         return ProvisioningApplyResult(
             success=True,
             applied_changes=changes,
-            backup_path=str(backup_path),
+            backup_path=report["backup_path"],
             reboot_required=True,
+            config_report=report,
         )
-
-    def _replace_managed_camera_configuration(
-        self,
-        text: str,
-        changes: list[ProvisioningChange],
-    ) -> str:
-        output: list[str] = []
-        inside_managed = False
-
-        for original_line in text.splitlines():
-            stripped = original_line.strip()
-            if stripped == MANAGED_BEGIN:
-                inside_managed = True
-                continue
-            if stripped == MANAGED_END:
-                inside_managed = False
-                continue
-            if inside_managed:
-                continue
-
-            if stripped.startswith("camera_auto_detect="):
-                continue
-
-            if stripped.startswith("dtoverlay="):
-                overlay = stripped.split("=", 1)[1].split(",", 1)[0].strip()
-                if is_camera_overlay(overlay):
-                    output.append(f"# multicam-replaced: {stripped}")
-                    continue
-
-            output.append(original_line)
-
-        while output and not output[-1].strip():
-            output.pop()
-
-        # Re-enter the global section so a preceding board-specific section
-        # cannot accidentally scope the generated camera configuration.
-        output.extend(["", "[all]", MANAGED_BEGIN, "camera_auto_detect=0"])
-        output.extend(
-            self._overlay_line(change)
-            for change in changes
-            if change.overlay
-        )
-        output.append(MANAGED_END)
-        return "\n".join(output) + "\n"
-
-    @staticmethod
-    def _overlay_line(change: ProvisioningChange) -> str:
-        parts = [f"dtoverlay={change.overlay}"]
-        for key, value in change.parameters.items():
-            parts.append(str(key) if value is True else f"{key}={value}")
-        return ",".join(parts)
 
     def _port_options(
         self,

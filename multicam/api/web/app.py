@@ -32,6 +32,7 @@ from multicam.core.state import (
     ViewStateStore,
 )
 from multicam.platforms.raspberry_pi import RaspberryPiCameraProvisioner
+from multicam.platforms.raspberry_pi.camera_provisioning import BOOT_CONFIG, OVERLAY_WRITER
 
 from .backend_loader import register_available_backends
 from .alignment_routes import create_alignment_blueprint
@@ -89,8 +90,13 @@ pi_config_path = os.environ.get(
     "/boot/firmware/config.txt",
 )
 
+legacy_provisioning_write_enabled = (
+    Path(pi_config_path) != BOOT_CONFIG
+    and os.environ.get("MULTICAM_ALLOW_PROVISIONING_WRITE") == "1"
+)
 provisioning_apply_enabled = (
-    os.environ.get("MULTICAM_ALLOW_PROVISIONING_WRITE") == "1"
+    OVERLAY_WRITER.is_file() if Path(pi_config_path) == BOOT_CONFIG
+    else legacy_provisioning_write_enabled
 )
 
 provisioning_service = CameraProvisioningService(
@@ -925,16 +931,15 @@ def hardware_apply_api():
         return jsonify({
             "success": False,
             "error": (
-                "The overlay plan is ready, but provisioning writes are "
-                "disabled for this startup. Set "
-                "MULTICAM_ALLOW_PROVISIONING_WRITE=1 and ensure the selected "
-                "configuration file is writable. Normal Pi users will need "
-                "the narrowly privileged Multicam writer in the next setup "
-                "step; do not run the entire web application as root."
+                "Camera overlay writes are disabled. On the Pi, run "
+                "sudo bash tools/hardware/install_camera_overlay_writer.sh "
+                "from the Multicam checkout, then restart Multicam."
             ),
         }), 403
 
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"success": False, "error": "Invalid camera selections."}), 400
     selections = data.get("ports")
     if selections is not None:
         if not isinstance(selections, dict):
@@ -944,6 +949,11 @@ def hardware_apply_api():
         except (TypeError, ValueError, NotImplementedError) as exc:
             return jsonify({"success": False, "error": str(exc)}), 400
     else:
+        if not legacy_provisioning_write_enabled:
+            return jsonify({
+                "success": False,
+                "error": "Submit the selected sensors for both CAM0 and CAM1.",
+            }), 400
         snapshot = provisioning_service.inspect()
         changes = snapshot.proposed_changes
 
@@ -974,6 +984,7 @@ def hardware_apply_api():
         "backup_path": result.backup_path,
         "reboot_required": result.reboot_required,
         "errors": result.errors,
+        "config_report": result.config_report,
     }), (200 if result.success else 500)
 
 

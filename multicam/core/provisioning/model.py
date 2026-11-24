@@ -142,6 +142,7 @@ class ProvisioningApplyResult:
     reboot_required: bool = False
 
     errors: list[str] = field(default_factory=list)
+    config_report: dict[str, Any] | None = None
 
 
 @dataclass(slots=True)
