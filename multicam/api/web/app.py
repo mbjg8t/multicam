@@ -1068,10 +1068,17 @@ def remove_layer_api(camera_id):
     return jsonify(serialize_state())
 
 
+def live_image_provider():
+    camera_ids = request.args.getlist("camera")
+    if len(camera_ids) != 2 or len(set(camera_ids)) != 2:
+        return service.get_composite
+    return lambda: service.get_side_by_side(camera_ids)
+
+
 @app.route("/api/live/capture")
 def live_capture_api():
-    """Download the current live composite as a JPEG without freezing it."""
-    image = service.get_composite()
+    """Download the selected live view as a JPEG without freezing it."""
+    image = live_image_provider()()
     if image is None:
         return jsonify({"error": "No live composite is available"}), 404
 
@@ -1090,9 +1097,11 @@ def live_capture_api():
 
 @app.route("/stream")
 def stream():
+    get_image = live_image_provider()
+
     def generate():
         while True:
-            image = service.get_composite()
+            image = get_image()
 
             if image is None:
                 time.sleep(0.05)

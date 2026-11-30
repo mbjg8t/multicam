@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import numpy as np
+
 from multicam.core.cameras import CameraManager, FrameBroker
 from multicam.core.imaging import Compositor
 from multicam.core.state import AlignmentStateStore, ViewStateStore
@@ -87,6 +89,29 @@ class LiveViewService:
                 else None
             ),
         )
+
+    def get_side_by_side(self, camera_ids):
+        """Place two oriented camera previews next to each other at native size."""
+        previews = []
+        for camera_id in camera_ids:
+            frame = (
+                self.dsp_service.get_frame(camera_id)
+                if self.dsp_service is not None
+                else self.broker.get_latest(camera_id)
+            )
+            if frame is None:
+                return None
+            previews.append(self.get_camera_preview(camera_id, frame))
+
+        left, right = previews
+        height = max(left.shape[0], right.shape[0])
+        left_width = left.shape[1]
+        image = np.zeros((height, left_width + right.shape[1], 3), dtype=np.uint8)
+        for preview, x in ((left, 0), (right, left_width)):
+            rows, columns = preview.shape[:2]
+            y = (height - rows) // 2
+            image[y:y + rows, x:x + columns] = preview
+        return image
 
     def get_camera_display(self, camera_id, frame):
         """Render a camera with the same geometry used by the main view."""

@@ -13,6 +13,8 @@ from multicam.core.cameras import (
 
 
 class Picamera2Device(CameraDevice):
+    # Picamera2 BGR888 arrays store channels in RGB order.
+    _CAPTURE_FORMAT = "BGR888"
 
     _STANDARD_CONTROLS = {
         "brightness": ("Brightness", "Brightness", "float", None),
@@ -86,7 +88,7 @@ class Picamera2Device(CameraDevice):
 
 
     def _safe_preview_sizes_from_sensor_modes(self):
-        """Return sensor modes safe for continuous RGB888 live view.
+        """Return sensor modes safe for continuous RGB live view.
 
         Full-resolution modes remain available through sensor_modes and the
         high-quality still path.  The bound intentionally protects 4 GB Pi
@@ -130,7 +132,7 @@ class Picamera2Device(CameraDevice):
                 self._camera.stop()
             try:
                 still_config = self._camera.create_still_configuration(
-                    main={"size": maximum_size, "format": "RGB888"},
+                    main={"size": maximum_size, "format": self._CAPTURE_FORMAT},
                     sensor=sensor,
                 )
                 self._camera.configure(still_config)
@@ -168,7 +170,7 @@ class Picamera2Device(CameraDevice):
     def _configure_preview(self, size):
         mode = self._sensor_mode_for_size(size)
         kwargs = {
-            "main": {"size": size, "format": "RGB888"},
+            "main": {"size": size, "format": self._CAPTURE_FORMAT},
         }
         if mode is not None:
             sensor = {"output_size": size}
@@ -191,7 +193,7 @@ class Picamera2Device(CameraDevice):
         for size in candidates:
             try:
                 self._camera.create_preview_configuration(
-                    main={"size": size, "format": "RGB888"}
+                    main={"size": size, "format": self._CAPTURE_FORMAT}
                 )
             except Exception:
                 continue

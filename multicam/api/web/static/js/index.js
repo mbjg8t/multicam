@@ -71,6 +71,15 @@ function renderCameraStrip() {
 
 function renderAlignmentState() {
     renderCameraStrip();
+    const readyCameras = alignmentState.cameras.filter(
+        camera => camera.connected && camera.running && camera.has_frame
+    );
+    const nextPair = readyCameras.length === 2
+        ? readyCameras.map(camera => camera.id)
+        : [];
+    if (sideBySide && nextPair.join() !== cameraPair.join()) setSideBySide(false);
+    cameraPair = nextPair;
+    sideBySideButton.hidden = cameraPair.length !== 2;
 }
 
 async function refreshAlignment() {
@@ -99,6 +108,7 @@ const liveImage = document.getElementById('live-image');
 const frozenImage = document.getElementById('frozen-image');
 const captureLive = document.getElementById('capture-live');
 const freezeLive = document.getElementById('freeze-live');
+const sideBySideButton = document.getElementById('side-by-side');
 const zoomLabel = document.getElementById('zoom-label');
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 16;
@@ -107,6 +117,24 @@ let panX = 0;
 let panY = 0;
 let dragStart = null;
 let liveFrozen = false;
+let cameraPair = [];
+let sideBySide = false;
+
+function liveUrl(path) {
+    if (!sideBySide) return path;
+    const query = new URLSearchParams();
+    cameraPair.forEach(cameraId => query.append('camera', cameraId));
+    return `${path}?${query}`;
+}
+
+function setSideBySide(enabled) {
+    sideBySide = enabled;
+    sideBySideButton.setAttribute('aria-pressed', String(enabled));
+    liveImage.src = liveUrl('/stream');
+    resetZoom();
+}
+
+sideBySideButton.addEventListener('click', () => setSideBySide(!sideBySide));
 
 function renderZoom() {
     const transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
@@ -182,7 +210,7 @@ viewer.addEventListener('dblclick', event => {
 captureLive.addEventListener('click', async () => {
     captureLive.disabled = true;
     try {
-        const response = await fetch('/api/live/capture');
+        const response = await fetch(liveUrl('/api/live/capture'));
         if (!response.ok) {
             throw new Error(`Capture failed: ${response.status}`);
         }
@@ -224,6 +252,7 @@ freezeLive.addEventListener('click', () => {
         freezeLive.textContent = 'Freeze';
         freezeLive.title = 'Freeze the displayed live frame';
     }
+    sideBySideButton.disabled = liveFrozen;
     renderZoom();
 });
 document.getElementById('zoom-in').addEventListener('click', () => setZoom(zoom * 1.25));
