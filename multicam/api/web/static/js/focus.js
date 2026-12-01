@@ -401,9 +401,11 @@ function drawRoiPreview() {
     }
 
     const [x0, y0, x1, y1] = latestSample.roi;
+    const scaleX = focusImage.naturalWidth / latestSample.width;
+    const scaleY = focusImage.naturalHeight / latestSample.height;
     context.drawImage(
         focusImage,
-        x0, y0, x1 - x0, y1 - y0,
+        x0 * scaleX, y0 * scaleY, (x1 - x0) * scaleX, (y1 - y0) * scaleY,
         0, 0, dimensions.width, dimensions.height
     );
 

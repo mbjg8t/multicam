@@ -174,7 +174,9 @@ def create_focus_blueprint(*, manager, broker, focus_service):
                     continue
 
                 buffer = io.BytesIO()
-                Image.fromarray(image).save(buffer, format="JPEG", quality=88)
+                preview = Image.fromarray(image)
+                preview.thumbnail((960, 960), Image.Resampling.BOX)
+                preview.save(buffer, format="JPEG", quality=75)
                 yield (
                     b"--frame\r\n"
                     b"Content-Type: image/jpeg\r\n\r\n"

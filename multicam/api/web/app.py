@@ -38,6 +38,7 @@ from .backend_loader import register_available_backends
 from .alignment_routes import create_alignment_blueprint
 from .focus_routes import create_focus_blueprint
 from .dsp_routes import create_dsp_blueprint
+from .dsp_demo_routes import create_dsp_demo_blueprint
 from .mtf_routes import create_mtf_blueprint
 
 
@@ -128,6 +129,11 @@ app.register_blueprint(create_dsp_blueprint(
     broker=broker,
     dsp_service=dsp_service,
     dsp_store=dsp_store,
+    live_view_service=service,
+))
+app.register_blueprint(create_dsp_demo_blueprint(
+    manager=manager,
+    broker=broker,
     live_view_service=service,
 ))
 app.register_blueprint(create_mtf_blueprint(
@@ -1109,11 +1115,9 @@ def stream():
 
             buffer = io.BytesIO()
 
-            Image.fromarray(image).save(
-                buffer,
-                format="JPEG",
-                quality=85,
-            )
+            preview = Image.fromarray(image)
+            preview.thumbnail((1600, 900), Image.Resampling.BOX)
+            preview.save(buffer, format="JPEG", quality=75)
 
             jpg = buffer.getvalue()
 

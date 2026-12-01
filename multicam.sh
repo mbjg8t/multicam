@@ -84,6 +84,17 @@ stop_app() {
     return 1
 }
 
+# The Pi service owns the web process and all its child processes.
+# Keep "run" in the foreground for the unit's ExecStart.
+if [[ "$PROJECT_DIR" == /home/pi/dev/multicam ]] &&
+   [[ "$(systemctl show multicam-web.service -p LoadState --value 2>/dev/null)" == loaded ]]; then
+    case "${1:-run}" in
+        start|stop|restart) exec sudo systemctl "$1" multicam-web.service ;;
+        status) exec systemctl status multicam-web.service --no-pager ;;
+        logs) exec sudo journalctl -u multicam-web.service -n 100 -f ;;
+    esac
+fi
+
 case "${1:-run}" in
     start) start_app ;;
     stop) stop_app ;;

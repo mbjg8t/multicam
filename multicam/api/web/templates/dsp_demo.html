@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>DSP Demo · Multicam</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/dsp.css') }}">
+    <style>
+        header { flex-wrap: wrap; }
+        #demo-threshold-label { color: #eee; align-items: center; }
+        #demo-preview { height: min(78vh, 800px); border: 0; }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>DSP Demo</h1>
+        <label>Camera <select id="demo-camera" disabled></select></label>
+        <label>Demo
+            <select id="demo-mode">
+                {% for id, label in demos.items() %}
+                <option value="{{ id }}">{{ label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label id="demo-threshold-label" hidden>Threshold
+            <input id="demo-threshold" type="range" min="0" max="255" value="220">
+            <output id="demo-threshold-value">220</output>
+        </label>
+        <span id="dsp-status" role="status">Finding live cameras…</span>
+    </header>
+    <main>
+        <figure><img id="demo-preview" alt="Selected camera DSP preview"></figure>
+    </main>
+    <script src="{{ url_for('static', filename='js/dsp_demo.js') }}"></script>
+</body>
+</html>
