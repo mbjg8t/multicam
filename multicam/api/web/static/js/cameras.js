@@ -400,7 +400,9 @@ function renderHardware() {
 
         const overlayText = configured
             ? configured.overlay
-            : 'No explicit camera overlay';
+            : entry.status === 'ready' && hardwareState.camera_auto_detect
+                ? 'Camera auto-detect enabled'
+                : 'No explicit camera overlay';
 
         const portText =
             configured && configured.port_hint
@@ -1948,8 +1950,7 @@ async function addLayer() {
             'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-            camera_id: cameraId,
-            opacity: 0.5
+            camera_id: cameraId
         })
     });
 

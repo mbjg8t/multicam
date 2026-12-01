@@ -999,7 +999,7 @@ def add_layer_api():
     data = request.get_json(force=True)
 
     camera_id = data.get("camera_id")
-    opacity = float(data.get("opacity", 0.5))
+    opacity = float(data.get("opacity", 1.0))
 
     known_ids = {
         camera.id

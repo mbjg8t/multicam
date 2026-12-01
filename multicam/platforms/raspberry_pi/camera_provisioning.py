@@ -77,6 +77,7 @@ class RaspberryPiCameraProvisioner(CameraProvisioner):
         entries = self._correlate(
             configured_cameras,
             runtime_cameras,
+            camera_auto_detect=camera_auto_detect is True,
         )
 
         proposed_changes = self._propose_changes(
@@ -533,7 +534,7 @@ class RaspberryPiCameraProvisioner(CameraProvisioner):
         overlays: list[ConfiguredCamera] = []
 
         for line_number, original_line in enumerate(lines, start=1):
-            line = original_line.strip()
+            line = original_line.split("#", 1)[0].strip()
 
             if not line or line.startswith("#"):
                 continue
@@ -663,6 +664,8 @@ class RaspberryPiCameraProvisioner(CameraProvisioner):
         self,
         configured: list[ConfiguredCamera],
         runtime: list[RuntimeCamera],
+        *,
+        camera_auto_detect: bool = False,
     ) -> list[CameraProvisioningEntry]:
         entries: list[CameraProvisioningEntry] = []
 
@@ -685,6 +688,14 @@ class RaspberryPiCameraProvisioner(CameraProvisioner):
                         message=(
                             "Camera is configured and detected at runtime."
                         ),
+                    )
+                )
+            elif camera_auto_detect and self._runtime_port(camera) is not None:
+                entries.append(
+                    CameraProvisioningEntry(
+                        status=ProvisioningStatus.READY,
+                        runtime=camera,
+                        message="Camera detected with firmware camera auto-detect enabled.",
                     )
                 )
             else:
@@ -793,6 +804,16 @@ class RaspberryPiCameraProvisioner(CameraProvisioner):
         ):
             return {}
 
+        # On Pi 5 the RP1 CSI buses also identify the board connector when
+        # the image does not expose the camera bus symbols.
+        camera_bus = runtime_path.split("/rp1/", 1)
+        if len(camera_bus) == 2:
+            bus = camera_bus[1].split("/", 1)[0]
+            if bus == "i2c@88000" and not cam0_path:
+                return {"cam0": True}
+            if bus == "i2c@80000" and not cam1_path:
+                return {}
+
         return None
 
     def _read_dt_symbol(self, name: str) -> str | None:
@@ -840,6 +861,9 @@ class RaspberryPiCameraProvisioner(CameraProvisioner):
             if value
         }
 
+        if any(name.startswith("imx708_") for name in names):
+            names.add("imx708")
+
         name_matches = [
             config
             for config in configured
@@ -848,13 +872,13 @@ class RaspberryPiCameraProvisioner(CameraProvisioner):
 
         runtime_port = self._runtime_port(runtime)
         if runtime_port is not None:
-            for config in name_matches:
-                if self._configuration_port(config) == runtime_port:
-                    return config
+            return next(
+                (config for config in name_matches
+                 if self._configuration_port(config) == runtime_port),
+                None,
+            )
 
-        # Topology may be unavailable on a non-Pi development host. A model
-        # match remains useful there, but physical-port identity always wins
-        # when the live device tree can resolve it.
+        # Topology may be unavailable on a non-Pi development host.
         if name_matches:
             return name_matches[0]
 

@@ -51,13 +51,26 @@ class Picamera2Device(CameraDevice):
         # Picamera2, NumPy, the compositor and JPEG buffers are combined.
         # Keep every detected mode visible as sensor/still capability, while
         # exposing only bounded modes for continuous live acquisition.
-        self._preview_sizes = self._safe_preview_sizes_from_sensor_modes()
-        if not self._preview_sizes:
-            self._preview_sizes = self._supported_preview_sizes()
-        preferred = (1920, 1080)
-        self._preview_size = (
-            preferred if preferred in self._preview_sizes
-            else self._preview_sizes[0]
+        native_sizes = self._safe_preview_sizes_from_sensor_modes()
+        scaled_sizes = self._supported_preview_sizes()
+        default_sizes = native_sizes + scaled_sizes
+        if not default_sizes:
+            raise RuntimeError(f"No supported preview resolutions for {info.id}")
+        self._preview_size = min(
+            default_sizes,
+            key=lambda size: ((size[0] - 1280) ** 2 + (size[1] - 720) ** 2, size),
+        )
+        selectable_native = native_sizes
+        if (info.model or "").lower().split("_", 1)[0] in {"imx519", "imx708"}:
+            # Offer the full modes on these sensors as opt-in preview sizes.
+            # Keep the conservative default and the cap for larger sensors.
+            selectable_native = [
+                mode["size"] for mode in self._sensor_modes
+                if mode["size"][0] * mode["size"][1] <= 4656 * 3496
+            ]
+        self._preview_sizes = sorted(
+            set(selectable_native + scaled_sizes),
+            key=lambda size: (size[0] * size[1], size),
         )
         self._configure_preview(self._preview_size)
 
@@ -177,6 +190,8 @@ class Picamera2Device(CameraDevice):
             if mode.get("bit_depth"):
                 sensor["bit_depth"] = mode["bit_depth"]
             kwargs["sensor"] = sensor
+        if size[0] * size[1] > 3840 * 2160:
+            kwargs["buffer_count"] = 3
         config = self._camera.create_preview_configuration(**kwargs)
         self._camera.configure(config)
 
@@ -186,22 +201,27 @@ class Picamera2Device(CameraDevice):
             (640, 480),
             (1280, 720),
             (1280, 960),
+            (1600, 1200),
             (1920, 1080),
+            (2304, 1296),
         ]
         supported = []
 
         for size in candidates:
+            if self._sensor_modes and not any(
+                size[0] <= mode["size"][0] and size[1] <= mode["size"][1]
+                for mode in self._sensor_modes
+            ):
+                continue
             try:
-                self._camera.create_preview_configuration(
+                config = self._camera.create_preview_configuration(
                     main={"size": size, "format": self._CAPTURE_FORMAT}
                 )
             except Exception:
                 continue
 
-            supported.append(size)
-
-        if self._preview_size not in supported:
-            supported.append(self._preview_size)
+            if tuple(config["main"]["size"]) == size:
+                supported.append(size)
 
         return supported
 
