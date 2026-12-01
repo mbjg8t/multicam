@@ -3,6 +3,10 @@ const mode = document.getElementById('demo-mode');
 const threshold = document.getElementById('demo-threshold');
 const thresholdLabel = document.getElementById('demo-threshold-label');
 const thresholdValue = document.getElementById('demo-threshold-value');
+const thresholdTitle = document.getElementById('demo-threshold-title');
+const color = document.getElementById('demo-color');
+const colorLabel = document.getElementById('demo-color-label');
+const thresholds = {bright: 220, motion: 25};
 const preview = document.getElementById('demo-preview');
 const statusText = document.getElementById('dsp-status');
 let available = [];
@@ -41,12 +45,14 @@ async function refreshCameras() {
 
 async function refreshFrame() {
     const version = selectionVersion;
+    let delay = mode.value === 'qr' ? 250 : 125;
     try {
         if (!camera.value || document.hidden) return;
         const query = new URLSearchParams({
-            camera: camera.value, demo: mode.value, threshold: threshold.value
+            camera: camera.value, demo: mode.value, threshold: threshold.value, color: color.value
         });
         const response = await fetch('/api/dsp-demo/frame?' + query, {cache: 'no-store'});
+        if (mode.value === 'faces' && response.status === 429) return;
         if (!response.ok) {
             const {error} = await response.json();
             throw new Error(error || 'Preview unavailable');
@@ -57,14 +63,15 @@ async function refreshFrame() {
         if (imageUrl) URL.revokeObjectURL(imageUrl);
         imageUrl = nextUrl;
         preview.src = imageUrl;
-        statusText.textContent = 'Live';
+        statusText.textContent = decodeURIComponent(response.headers.get('X-DSP-Result') || 'Live');
     } catch (error) {
         if (version === selectionVersion) {
+            if (mode.value === 'faces') delay = 500;
             clearPreview();
             statusText.textContent = error.message;
         }
     } finally {
-        setTimeout(refreshFrame, 125);
+        setTimeout(refreshFrame, delay);
     }
 }
 
@@ -75,11 +82,24 @@ camera.addEventListener('change', () => {
 });
 mode.addEventListener('change', () => {
     selectionVersion++;
-    thresholdLabel.hidden = mode.value !== 'bright';
+    thresholdLabel.hidden = !(mode.value in thresholds);
+    colorLabel.hidden = mode.value !== 'color';
+    if (!thresholdLabel.hidden) {
+        threshold.value = thresholds[mode.value];
+        thresholdValue.value = threshold.value;
+        thresholdTitle.textContent = mode.value === 'motion' ? 'Motion threshold' : 'Threshold';
+    }
+    statusText.textContent = 'Switching demo…';
+    clearPreview();
 });
 threshold.addEventListener('input', () => {
     selectionVersion++;
     thresholdValue.value = threshold.value;
+    thresholds[mode.value] = threshold.value;
+});
+color.addEventListener('change', () => {
+    selectionVersion++;
+    clearPreview();
 });
 
 refreshCameras();

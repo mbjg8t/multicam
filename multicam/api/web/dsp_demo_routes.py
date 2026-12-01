@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import io
+from urllib.parse import quote
 
 from flask import Blueprint, Response, jsonify, render_template, request
 from PIL import Image, ImageFilter, ImageOps
+
+from .dsp_face_detection import FaceDetection, FaceDetectionBusy, FaceDetectionUnavailable
+from .dsp_scene_detection import COLORS, SceneDetection
 
 
 DEMOS = {
@@ -12,6 +16,10 @@ DEMOS = {
     "night": "Night contrast",
     "false-color": "False-color night",
     "bright": "Bright-spot mask",
+    "faces": "Face Detection",
+    "motion": "Motion Detection",
+    "color": "Color Detection",
+    "qr": "QR Scanner",
 }
 
 # Pi 5 RP1 camera buses correspond to the physical board connectors.
@@ -49,10 +57,12 @@ def render_demo(image, mode, threshold):
 
 def create_dsp_demo_blueprint(*, manager, broker, live_view_service):
     blueprint = Blueprint("dsp_demo", __name__)
+    face_detection = FaceDetection()
+    scene_detection = SceneDetection()
 
     @blueprint.get("/dsp-demo")
     def page():
-        return render_template("dsp_demo.html", demos=DEMOS)
+        return render_template("dsp_demo.html", demos=DEMOS, colors=COLORS)
 
     @blueprint.get("/api/dsp-demo")
     def cameras():
@@ -67,7 +77,10 @@ def create_dsp_demo_blueprint(*, manager, broker, live_view_service):
     def frame():
         camera_id = request.args.get("camera")
         mode = request.args.get("demo", "raw")
-        threshold = request.args.get("threshold", "220")
+        threshold = request.args.get("threshold", "25" if mode == "motion" else "220")
+        color = request.args.get("color", "red")
+        if mode == "color" and color not in COLORS:
+            return jsonify(error="Unknown color"), 400
         if mode not in DEMOS:
             return jsonify(error="Unknown DSP demo"), 400
         try:
@@ -88,11 +101,31 @@ def create_dsp_demo_blueprint(*, manager, broker, live_view_service):
             return jsonify(error="Waiting for the first camera frame"), 503
 
         image = Image.fromarray(live_view_service.get_camera_preview(camera_id, source))
-        image.thumbnail((800, 800), Image.Resampling.BILINEAR)
+        headers = {"Cache-Control": "no-store"}
+        if mode == "faces":
+            try:
+                image = face_detection.render(image)
+            except FaceDetectionBusy:
+                return jsonify(error="Face detector busy"), 429
+            except FaceDetectionUnavailable as exc:
+                return jsonify(error=str(exc)), 503
+            quality = 72
+        elif mode in {"motion", "color", "qr"}:
+            try:
+                image, result = scene_detection.render(image, mode, camera_id, color, threshold)
+            except ImportError:
+                return jsonify(error="This demo requires OpenCV."), 503
+            headers["X-DSP-Result"] = quote(result, safe="")
+            quality = 72
+        else:
+            image.thumbnail((800, 800), Image.Resampling.BILINEAR)
+            image = render_demo(image, mode, threshold)
+            quality = 82
+
         buffer = io.BytesIO()
-        render_demo(image, mode, threshold).save(buffer, "JPEG", quality=82)
+        image.save(buffer, "JPEG", quality=quality)
         return Response(
-            buffer.getvalue(), mimetype="image/jpeg", headers={"Cache-Control": "no-store"}
+            buffer.getvalue(), mimetype="image/jpeg", headers=headers
         )
 
     return blueprint
